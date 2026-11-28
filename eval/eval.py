@@ -1,56 +1,25 @@
-"""Score a set of generated sequences: three metrics, one row per sequence.
+"""Score a set of generated sequences, one row per sequence.
 
-Takes one CSV with a `sequence` column - whatever your sampling code writes, or any other table of
-sequences - and writes it back with a column per metric, so the granularity the measurements have
-is the granularity on disk. Nothing here is set-level by nature; `summary.csv` is that table read
-as aggregates of its columns, which is why it is derived on every run rather than stored as the
-result.
-
-Only `sequence` is required. The length is computed from it rather than read, so a `length` column
-that disagrees with its sequence cannot quietly skew the report, and ids are made up (`sample_0`,
-`sample_1`, ...) when the CSV has none. Any other column is carried through untouched.
-
-The reference novelty is measured against is another such CSV, `data/train.csv` by default and
-`--reference` for any other. Reading it the same way means a sequence written in lower case, in
-either file, is the same protein to both.
+Input is a CSV with a `sequence` column; any other column is carried through. Length is computed
+from the sequence, and ids (`sample_0`, ...) are made up when absent. Novelty is measured against
+`--reference` (default data/train.csv).
 
     uv run python eval/eval.py --samples results/sequences/mock_data.csv
     uv run --group eval python eval/eval.py --samples results/sequences/mock_data.csv --fold
 
-writes, into results/eval/mock_data/ unless --out says otherwise,
+Writes, into results/eval/<csv name>/ unless --out is given:
 
-    eval.csv     one row per sample: its own columns plus the metrics below, so it can be read
-                 straight back into this script
-    summary.csv  one row per set, every number an aggregate of a column of eval.csv
-    pdb/         with --fold: one ESMFold structure per valid sample, pLDDT in the B-factor column
+    eval.csv     one row per sample: its own columns plus the metrics below
+    summary.csv  one row per set, aggregates of the columns of eval.csv
+    pdb/         with --fold: one ESMFold structure per valid sample
 
-Three metrics, one column each, all of them per sequence:
+    valid             non-empty and only the 20 standard residues
+    nearest_identity  identity to the closest reference sequence; NaN for an invalid sample
+    is_unique         whether the sequence appears for the first time in its own set
+    mean_plddt        with --fold: ESMFold's mean per-residue confidence
 
-    valid             is it a protein: non-empty and only the 20 standard residues
-    nearest_identity  is it new: identity to the closest sequence of the reference, which is
-                      data/train.csv by default - the sequences the model was trained on. Measuring
-                      against the whole data set instead would count a generated copy of a
-                      held-out protein as novelty rather than as memorisation. NaN for an invalid
-                      sample.
-    is_unique         is it the same one again: whether the sequence appears for the first time in
-                      its own set
-
-and with --fold a fourth, `mean_plddt`, ESMFold's own confidence in the structure it predicts,
-averaged over the residues.
-
-Novelty needs a yardstick, because a random sequence is perfectly novel and a memorised one scores
-best on everything else. Real held-out proteins are that yardstick: write them with
-`eval/make_controls.py` and score them through this same script.
-
-`protgen.metrics.sequences` has the pieces to add a column when one of these raises a question it
-cannot answer - sequence entropy, homopolymer runs, k-mer divergence from the reference, mean
-identity to the other samples.
-
-One CSV in, one directory out. A CSV that already carries a `setting` column - several sampling
-temperatures concatenated into one file, say - is grouped by it instead: `is_unique` then compares
-a sample only with the rest of its own group, and summary.csv has a row per group. Otherwise the
-whole file is one set, named after itself, and eval.csv leaves the column out, because the output
-directory already says it.
+A CSV with a `setting` column is grouped by it: `is_unique` compares a sample only within its
+group, and summary.csv has a row per group.
 """
 
 import argparse
@@ -79,12 +48,7 @@ IDENTITY_DECIMALS = 5
 
 
 def shorten(path):
-    """The path relative to the project root, which is how the README and the docstrings write it.
-
-    The defaults here are absolute, because they are built from this file's location rather than
-    from the current directory, and an absolute path on every line of output is noise. A path
-    outside the project - an --out somewhere else - has no shorter form and is printed as it is.
-    """
+    """The path relative to the project root, or unchanged when it is outside the project."""
     try:
         return Path(path).resolve().relative_to(ROOT).as_posix()
     except ValueError:
@@ -92,16 +56,7 @@ def shorten(path):
 
 
 def for_reading(table):
-    """The table as eval.csv stores it: no redundant column, rounded, sequence last.
-
-    One CSV in, one output directory named after it, so a `setting` of one value is the path said
-    twice and is dropped. A file holding several sets keeps it, because then it is the only thing
-    that says which set a row belongs to. `summary.csv` is indexed by it either way.
-
-    The sequence goes last because it is a hundred characters wide and every column after it would
-    be pushed off the screen; it stays in the file because a row that cannot be read back to the
-    sequence it describes is hard to check.
-    """
+    """The table as eval.csv stores it: `setting` dropped when it has one value, rounded, sequence last."""
     if table["setting"].nunique() == 1:
         table = table.drop(columns="setting")
     table = table.round({"nearest_identity": IDENTITY_DECIMALS})

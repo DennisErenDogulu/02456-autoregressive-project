@@ -17,17 +17,10 @@ _REPO_DIR = Path(__file__).resolve().parents[3]   # src/protgen/metrics/fold.py 
 def _hf_cache():
     """Where the 8 GB of ESMFold weights are kept.
 
-    ESMFold is the only model this project downloads, so the directory is decided here and handed
-    to huggingface_hub as `cache_dir=`, rather than left to HF_HOME. HF_HOME would have to be
-    exported before Python starts, and a notebook or an interactive GPU session has not sourced
-    `hpc/env.sh` - the weights would go to ~/.cache/huggingface, a second 8 GB copy inside the
-    30 GB home quota that no run started through `hpc/` ever looks in. Deciding it here means
-    there is nothing to remember and nothing to set.
-
-    On the DTU HPC that is $BLACKHOLE/huggingface, the course's scratch space. Off the cluster
-    $BLACKHOLE does not exist, and it is .cache/huggingface inside the repository. An HF_HOME that
-    is set anyway wins over both, which is what makes a shared read-only copy of the weights (with
-    HF_HUB_OFFLINE=1) possible, and what keeps `hpc/env.sh` the single answer on the cluster.
+    Decided here and passed to huggingface_hub as `cache_dir`, because HF_HOME is not set in a
+    notebook or interactive session that has not sourced `hpc/env.sh`, which would download a
+    second copy into the home quota. Priority: HF_HOME if set, then $BLACKHOLE/huggingface on the
+    DTU HPC, else .cache/huggingface in the repository.
     """
     if os.environ.get("HF_HOME"):
         return Path(os.environ["HF_HOME"])
@@ -52,19 +45,11 @@ def pick_device(cpu_only=False):
 
 
 def weights_dir():
-    """The local directory with the ESMFold weights, downloading them (~8 GB) if they are missing.
+    """The local directory with the ESMFold weights, downloading them (~8 GB) if missing.
 
-    `load_model` hands this path to `from_pretrained` rather than MODEL_NAME, so that transformers
-    reads files from disk and never resolves the repository on the Hub itself. That is what keeps
-    the weights from being downloaded again on every run: facebook/esmfold_v1 ships one 8 GB
-    `pytorch_model.bin` and no `model.safetensors`, and when transformers loads a `.bin` from a
-    Hub repository that has no safetensors copy, it asks the Hub's conversion bot for one and
-    downloads the converted 8 GB in a background thread, "for next time". Next time never comes:
-    the conversion lands in a pull request, `main` still has no safetensors file, and the run
-    after that asks for the whole thing again. A directory never enters that code path.
-
-    A cached copy is also returned without contacting the Hub at all, so folding works on a node
-    with no network once `hpc/setup_env.sh` has run, and a run never waits on huggingface.co.
+    `load_model` passes this directory to `from_pretrained` instead of MODEL_NAME: the Hub repo has
+    no safetensors file, so loading by name makes transformers re-download a converted 8 GB copy on
+    every run. A cached copy is returned without contacting the Hub.
     """
     from huggingface_hub import snapshot_download
 
@@ -100,8 +85,7 @@ def load_model(device, chunk_size=DEFAULT_CHUNK_SIZE, num_recycles=None, log=Non
 def make_batches(records, max_tokens=DEFAULT_MAX_TOKENS):
     """Group (id, sequence) records so that batch_size * longest_length <= max_tokens.
 
-    Sorted by length first, so that a batch is mostly one length and little of the padded work is
-    wasted.
+    Sorted by length first to limit padding.
     """
     batch = []
     for record in sorted(records, key=lambda record: len(record[1])):
@@ -116,8 +100,7 @@ def make_batches(records, max_tokens=DEFAULT_MAX_TOKENS):
 def outputs_to_pdbs(outputs, lengths):
     """(pdb strings, per-residue pLDDT) from one batch of ESMFold outputs.
 
-    The batch is padded to its longest sequence, so everything is cut back to each sequence's own
-    length. The model's `ptm` output is one value for the whole batch, so it is not reported.
+    Outputs are cut back from the padded batch to each sequence's own length.
     """
     from transformers.models.esm.openfold_utils.feats import atom14_to_atom37
     from transformers.models.esm.openfold_utils.protein import Protein as OFProtein
@@ -147,12 +130,8 @@ def fold(records, pdb_dir, *, device=None, max_tokens=DEFAULT_MAX_TOKENS,
          chunk_size=DEFAULT_CHUNK_SIZE, num_recycles=None, log=None):
     """Fold (id, sequence) records into `pdb_dir`; one row per sequence, keyed on `id`.
 
-    Every record must be a valid sequence of standard residues: ESMFold has no token for anything
-    else, so an invalid sequence is refused here rather than folded into nonsense. Filter the
-    sample table on its `valid` column first.
-
-    The rows carry only `mean_plddt` and `pdb` beside the id, because the sequence and its length
-    are already in the sample table these join onto.
+    Every record must be a valid sequence of standard residues, so filter on `valid` first. The
+    rows carry only `mean_plddt` and `pdb` beside the id.
     """
     records = [(str(name), sequence) for name, sequence in records]
     invalid = [name for name, sequence in records if not is_valid(sequence)]

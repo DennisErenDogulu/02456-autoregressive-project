@@ -13,8 +13,6 @@ The repository provides:
 - **an evaluation pipeline** (`eval/`, `src/protgen/metrics/`), so "the samples look like
   proteins" becomes a number you can put in a table.
 
-See the [models README](src/protgen/models/README.md) for model details, parameters, and commands.
-
 ## Get the code
 
 ```bash
@@ -119,8 +117,7 @@ Y_gen = train_data.tokens_shifted  # (16020, 129) long, -1 at the padding
 Y_fam = train_data.labels          # (16020,) long
 ```
 
-**The vocabulary** is fixed and can be view at train_data.vocab:
-<Insert dictionary printed by data.vocab>
+**The vocabulary** is fixed (`train_data.vocab`):
 
 | token | `<PAD>` | `<BOS>` | `<EOS>` | A | C | D | E | F | G | H | I | K | L | M | N | P | Q | R | S | T | V | W | Y |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -139,7 +136,7 @@ above in a few cells.
 
 | Where | What goes there |
 |---|---|
-| `src/protgen/models/` | the MLP and GRU architectures. Add a transformer here if you choose to extend the comparison. See the [models README](src/protgen/models/README.md). |
+| `src/protgen/models/` | the MLP and GRU architectures. Add a transformer here if you choose to extend the comparison. |
 | `config/` | run configuration, if you want it. [Hydra](https://hydra.cc) is already a dependency, so `config/default.yaml` can grow into a config group tree; the file is empty, and nothing reads it yet. |
 | the project root | `train.py` trains either model; `generate.py` samples from its checkpoint. |
 | `hpc/train.sh` | the queue, walltime and memory for the GRU training job. |
@@ -150,11 +147,25 @@ Note that the `eval/` scripts expect your generated sequences to stored as a CSV
 
 `generate.py` supports `--target-family {AcyP,HPr,HU}`, `--guidance-strength`
 (alias `--lambda`, default `0`), and `--classifier-checkpoint`. Positive strength
-scores each full prefix with each eligible next token appended, using Person 1's
+scores each full prefix with each eligible next token appended, using the
 saved classifier backbone and head. Zero strength needs no classifier or target.
 
-See [the guidance handover](docs/guidance.md) for exact generation commands,
-the classifier interface, repository trace, and verification results.
+### Classifier-free guidance (`cgru` checkpoint)
+
+For the label-conditional GRU trained with `train.py --model cgru` (label dropout), the
+sampler runs the model twice per step, once with the target family and once with the null
+label, and combines the logits as `logit_cond + w * (logit_cond - logit_uncond)` before
+temperature and the PAD/BOS/EOS masks. The family index and null label are read from the
+checkpoint. `w = 0` runs only the conditional branch, which is plain conditional sampling;
+with no `--target-family` the null label is used (unconditional sampling).
+
+```bash
+uv run python generate.py --checkpoint results/checkpoints/cgru_h256_l2.pt \
+  --target-family HU --cfg-scale 3 --out results/sequences/cgru_HU_w3.csv
+```
+
+`--cfg-scale` (alias `--w`) needs a `cgru` checkpoint and a target family, and cannot be
+combined with `--guidance-strength`. Tests: `uv run python -m unittest tests.test_cfg`.
 
 ## Evaluating what you generate
 
@@ -305,7 +316,7 @@ memory are the other `#BSUB` lines, as described above.
 data/              train.csv, val.csv, test.csv - the frozen split, `sequence,family`
 src/protgen/
   data/            ProteinDataset, the vocabulary and the family ids
-  models/          empty: your architectures
+  models/          the MLP, GRU, conditional GRU and family classifier
   metrics/         the measurements eval/ is built from
     sequences.py   reading sample CSVs, validity, identity, k-mer divergence, the summary table
     controls.py    the real and shuffled control sets
@@ -317,7 +328,7 @@ eval/              the entry points, runnable anywhere: eval.py, make_controls.p
 hpc/               how to run them on the cluster: the #BSUB job scripts, the setup script and the
                    shared settings. logs/ is where a job's .out/.err land
 notebooks/         introduction.ipynb - the dataset class in a few cells
-config/            empty: your Hydra config, if you use one
+config/            Hydra config, if you use one (default.yaml is empty)
 results/
   sequences/       sample CSVs (`sequence` column), tracked in git so that they travel to the
                    cluster with the repo. mock_data.csv ships with it
