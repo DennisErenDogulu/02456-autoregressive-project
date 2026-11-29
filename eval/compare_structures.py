@@ -1,28 +1,20 @@
-"""Compare the ESMFold structures of several sample sets: fold, secondary structure, compactness.
+"""Compare the ESMFold structures of several sample sets.
 
-Run `eval/eval.py --fold` for every set first. A set is one of its output directories, holding
-pdb/ and eval.csv, and is named on the command line. The measurements are
-`protgen.metrics.structures`; this script is the comparison across sets and the figure.
+Run `eval/eval.py --fold` for every set first; a set is its output directory (pdb/ and eval.csv).
 
 Per structure:
-
-  fold          best TM-score to a panel of reference structures, after a sequence-independent
-                structural alignment (the 3Di idea Foldseek uses). The panel is a random sample of
-                confident structures (pLDDT >= 70) from the --reference set, so list the real
-                control first. TM > 0.5 usually means the same fold.
-  secondary     fraction helix / strand / coil (P-SEA) and the order of the helices (a) and
-  structure     strands (b), e.g. "babbab"
+  fold          best TM-score to a panel of confident (pLDDT >= 70) reference structures from the
+                --reference set, so list the real control first. TM > 0.5 usually means the same fold
+  secondary     fraction helix / strand / coil (P-SEA) and the order of helices (a) and strands (b)
   compactness   radius of gyration / (2.2 N^0.38): about 1 for a compact globular protein
   confidence    mean pLDDT of the first 15, the middle and the last 15 residues
 
-Per set it also estimates structural diversity as the mean pairwise TM-score in a random sample
-(lower = more diverse). A structure shorter than --min-length is a failure rather than a
-measurement - a handful of atoms always superimposes well - so it is left out of the TM-scores and
-the figure, and counted in frac_shorter_than_min_length instead.
+Per set: structural diversity as the mean pairwise TM-score in a random sample (lower = more
+diverse). Structures shorter than --min-length are left out of the TM-scores and the figure and
+counted in frac_shorter_than_min_length.
 
-Writes structures.csv (one row per structure), summary.csv (one row per set) and comparison.png.
+Writes structures.csv, summary.csv and comparison.png.
 
-Example:
     uv run --group eval python eval/compare_structures.py --out results/structure_comparison \\
         --sets real=results/eval/control_real shuffled=results/eval/control_shuffled \\
                gru=results/eval/gen_gru

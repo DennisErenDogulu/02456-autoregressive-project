@@ -18,12 +18,8 @@ uv sync --group eval
 # rather than being created by it. The .out/.err files themselves are gitignored.
 mkdir -p hpc/logs
 
-# Only download the files: loading the 8 GB model needs more memory than a login node allows.
-# The model itself is loaded in the GPU job, which asks for enough memory.
-#
-# The download goes through the same protgen.metrics.fold.weights_dir() that folding itself
-# calls, so the directory filled here is by construction the one every later run reads - rather
-# than two pieces of code that agree on a cache only until somebody edits one of them.
+# Download only: loading the 8 GB model needs more memory than a login node allows. Going through
+# weights_dir() fills exactly the directory folding reads.
 echo "Downloading the ESMFold weights (about 8 GB, only the first time) ..."
 uv run --group eval python - <<'PY'
 from protgen.metrics.fold import weights_dir

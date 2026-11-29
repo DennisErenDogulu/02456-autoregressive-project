@@ -19,16 +19,10 @@ INDEX = {residue: i for i, residue in enumerate(STANDARD_RESIDUES)}
 
 
 def read_sequences(path):
-    """One row per sequence from a CSV that has a `sequence` column. Nothing else is required.
+    """One row per sequence from a CSV that has a `sequence` column; nothing else is required.
 
-    This is the one way every script here reads a table of sequences - the samples, the reference
-    and the controls alike - so a sequence written in lower case is the same protein to all of
-    them.
-
-    `length` is computed here rather than trusted, because it is derived from the sequence and a
-    column that disagrees with it would be read as the truth by every length-aware report. `id` is
-    made up (`sample_0`, `sample_1`, ...) when absent, since the structures and the pLDDT join
-    back on it. Any other column is carried through untouched.
+    Sequences are stripped and upper-cased. `length` is computed from the sequence, `id` is made
+    up (`sample_0`, ...) when absent, and any other column is carried through.
     """
     path = Path(path)
     # skip_blank_lines=False because in a CSV whose only column is `sequence`, an empty sequence -
@@ -55,9 +49,7 @@ def read_sequences(path):
 def read_reference(path):
     """The reference sequences as a plain list of strings, from a CSV with a `sequence` column.
 
-    Read through `read_sequences`, so the samples and the reference are normalised the same way,
-    and then filtered: an empty or non-standard reference sequence is nothing a sample could be
-    close to, and the alignment would be asked to align it anyway.
+    Read through `read_sequences`, then filtered to valid sequences, which the alignment needs.
     """
     sequences = read_sequences(path)["sequence"].tolist()
     keep = [sequence for sequence in sequences if is_valid(sequence)]
@@ -131,10 +123,8 @@ def longest_run(sequence):
 class NearestFinder:
     """The closest reference sequence to a query: 3-mer inverted index, then alignment.
 
-    Aligning a query against every reference is too slow to do for a whole sample set, so the
-    references are ranked by how many distinct 3-mers they share with the query and only the top
-    `top_k` are aligned. The prefilter is strongest exactly where this matters: a sample that
-    reproduces a training protein shares almost all of its 3-mers with it.
+    References are ranked by shared distinct 3-mers with the query and only the top `top_k` are
+    aligned, because aligning against all of them is too slow.
     """
 
     def __init__(self, reference, top_k=DEFAULT_TOP_K):
@@ -177,18 +167,12 @@ class NearestFinder:
 def sequence_metrics(samples, reference, *, top_k=DEFAULT_TOP_K, log=None):
     """`samples` with `valid`, `nearest_identity` and `is_unique` added. One row in, one row out.
 
-    `samples` is what `read_sequences` returns and `reference` the list of sequences novelty is
-    measured against - `read_reference("data/train.csv")`, what the model was trained on.
+    `samples` is what `read_sequences` returns; `reference` is the list of sequences novelty is
+    measured against.
 
-    valid             non-empty and made only of the 20 standard residues. Everything a model
-                      emits gets a row, so this is the honest denominator for the rest.
-    nearest_identity  identity to the closest reference sequence, NaN for an invalid sample. Near
-                      1 is copying; low is novel, but a random sequence is novel too, so read it
-                      against the real held-out proteins rather than against 0.
-    is_unique         whether this sequence appears for the first time in its own set. It is
-                      computed within each `setting` group, because a sequence being a duplicate
-                      of one in a different set says nothing, and its mean over a setting is the
-                      fraction of distinct sequences.
+    valid             non-empty and only the 20 standard residues; the denominator for the rest
+    nearest_identity  identity to the closest reference sequence, NaN for an invalid sample
+    is_unique         first occurrence within its own `setting` group
     """
     frame = samples.copy()
     if "setting" not in frame:
@@ -214,15 +198,10 @@ def sequence_metrics(samples, reference, *, top_k=DEFAULT_TOP_K, log=None):
 
 
 def set_metrics(sequences, reference, *, k_max=3):
-    """The numbers that belong to a set rather than to any one sequence.
+    """Set-level k-mer metrics: Jensen-Shannon divergence in bits between the k-mer frequencies of
+    `sequences` and of `reference`.
 
-    Only the k-mer divergences: a Jensen-Shannon divergence between the k-mer frequencies of a
-    whole set and of the reference, in bits, 0 for identical distributions. It is biased upwards
-    for small samples, badly so at k = 3, so compare sets of the same size and read it against the
-    real-protein control rather than against 0.
-
-    `sequences` should be the valid sequences of one set; everything else a report wants about the
-    set is an aggregate of the columns `sequence_metrics` returns.
+    Biased upwards for small sets (badly so at k = 3), so compare sets of equal size.
     """
     sequences = list(sequences)
     reference = list(reference)
@@ -234,11 +213,7 @@ def set_metrics(sequences, reference, *, k_max=3):
 
 
 def summarize(table):
-    """The set-level view of a `sequence_metrics` table, as one row per setting.
-
-    Every number is an aggregate of a column, which is why it is derived on every run rather than
-    stored: the table is the measurement and this is a way of reading it.
-    """
+    """One row per setting, aggregating the columns of a `sequence_metrics` table."""
     rows = {}
     for setting, group in table.groupby("setting", sort=False):
         valid = group[group["valid"]]

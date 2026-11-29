@@ -28,11 +28,8 @@ def topology(sse):
 def describe(path):
     """(row, profile) for one structure: its metrics, and its pLDDT over POSITION_BINS positions.
 
-    `row` keys on `id`, the PDB file's stem, which is the sample id the sequence table uses.
-
-    compactness is the radius of gyration over 2.2 N^0.38, the expected radius of a globular
-    protein of that length, so it is about 1 for a compact fold and well above it for an extended
-    or disordered one.
+    `row` keys on `id`, the PDB file's stem. compactness is the radius of gyration over 2.2 N^0.38,
+    about 1 for a compact fold and well above it for an extended or disordered one.
     """
     atoms = load(path)
     ca = atoms[atoms.atom_name == "CA"]
@@ -58,8 +55,7 @@ def describe(path):
 def tm_after_alignment(fixed, mobile, reference_length):
     """TM-score after one structural superposition, with no iterative refinement.
 
-    Fast, and if anything it underestimates what TM-align would report, so a structure counted as
-    the same fold here really is one.
+    Underestimates what TM-align would report, so a structure counted as the same fold really is.
     """
     fitted, _, fixed_idx, mobile_idx = struc.superimpose_structural_homologs(
         fixed, mobile, max_iterations=1)
@@ -102,10 +98,9 @@ def pair_tm(paths):
 def summarize(structures, min_length, pairwise_tm=float("nan")):
     """The set-level view of a table of `describe` rows.
 
-    `structures` needs the columns `describe` produces plus `in_panel`, because a panel structure
-    would score a perfect TM-score against itself and is left out of the fold numbers. A structure
-    shorter than `min_length` is a failure rather than a measurement - a handful of atoms always
-    superimposes well - so it is excluded from everything but the failure fraction.
+    `structures` needs the columns `describe` produces plus `in_panel`: panel structures are left
+    out of the fold numbers, and structures shorter than `min_length` out of everything but the
+    failure fraction.
     """
     ok = structures[structures.n_residues >= min_length]
     scored = structures[~structures.in_panel]

@@ -1,4 +1,4 @@
-"""Sampling adapter for Person 1's frozen-backbone family classifier."""
+"""Sampling adapter for the frozen-backbone family classifier."""
 
 import math
 from pathlib import Path
@@ -18,7 +18,7 @@ def validate_family_mapping(mapping: dict[str, int]) -> None:
 
 
 class PrefixFamilyClassifier(nn.Module):
-    """Adapt Person 1's hidden-state head to token-prefix inference.
+    """Adapt the hidden-state head to token-prefix inference.
 
     Input: unpadded ``torch.long`` tokens of shape ``(batch, prefix_length)``,
     including BOS and the candidate token. Output: raw family logits of shape
@@ -71,7 +71,7 @@ def guide_logits(
     strength: float,
     active: torch.Tensor,
 ) -> torch.Tensor:
-    """Slide 11: add lambda * log p(family | prefix + candidate).
+    """Add lambda * log p(family | prefix + candidate).
 
     The sampler supplies temperature-scaled logits with forbidden tokens masked.
     Its existing softmax normalizes the resulting weights before sampling:

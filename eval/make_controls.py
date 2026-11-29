@@ -1,28 +1,12 @@
-"""Write the two control sample sets that make the metrics readable.
+"""Write the two control sample sets that put the metrics on a scale.
 
-A single number from eval.py says very little on its own: real proteins do not reach 0 on the
-k-mer divergences either, and a random sequence is perfectly novel. Two controls fix the scale.
+control_real.csv      real held-out proteins (the test split): what the metrics look like for real proteins
+control_shuffled.csv  the same proteins with residues shuffled: same length and composition, no order
 
-positive  control_real.csv      real held-out proteins (the test split) that no model trained on.
-                                They are what the metrics look like for sequences that are
-                                certainly proteins, and the yardstick for novelty: a sample set
-                                whose identity to the nearest training sequence sits *above*
-                                theirs is reproducing training data.
-negative  control_shuffled.csv  the same proteins with their residues shuffled. Length and
-                                composition are untouched, so whatever separates the two controls
-                                comes from the order of the residues and nothing else.
+Use the same --num as the number of generated sequences, since some metrics depend on set size.
 
-They are written as ordinary sample CSVs, next to the generated ones, so eval.py scores them
-through exactly the same code path - the yardstick is a row in the comparison rather than a
-special case in the report.
-
-Use the same --num as the number of generated sequences: the k-mer divergences and the diversity
-metrics depend on the size of the set.
-
-Example:
     uv run python eval/make_controls.py --num 256
     uv run python eval/eval.py --samples results/sequences/control_real.csv
-    uv run python eval/eval.py --samples results/sequences/control_shuffled.csv
 """
 
 import argparse

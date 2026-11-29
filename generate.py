@@ -10,9 +10,10 @@ from pathlib import Path
 import pandas as pd
 import torch
 
+from protgen.cfg import cfg_logits, family_label, validate_cfg
 from protgen.data import FAMILIES, total_tokens
 from protgen.guidance import guide_logits, load_prefix_classifier, validate_guidance
-from protgen.models import GRU, MLP
+from protgen.models import GRU, MLP, ConditionalGRU
 
 
 ROOT = Path(__file__).resolve().parent
@@ -65,7 +66,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument(
         "--target-family", choices=FAMILIES,
-        help="family to favor when guidance strength is positive",
+        help="family to favor when guidance strength or cfg scale is positive; with a "
+        "conditional (cgru) checkpoint it is also the label sampled from",
     )
     parser.add_argument(
         "--guidance-strength", "--lambda", dest="guidance_strength",
@@ -76,7 +78,16 @@ def parse_args() -> argparse.Namespace:
         "--classifier-checkpoint", type=Path,
         help="family-classifier checkpoint written by train_classifier.py",
     )
+    parser.add_argument(
+        "--cfg-scale", "--w", dest="cfg_scale", type=nonnegative_float, default=0.0,
+        help="classifier-free guidance weight w for a cgru checkpoint: "
+        "logit_cond + w * (logit_cond - logit_uncond). 0 is plain conditional sampling",
+    )
     args = parser.parse_args()
+    if args.cfg_scale > 0 and not args.target_family:
+        parser.error("a positive --cfg-scale requires --target-family")
+    if args.cfg_scale > 0 and args.guidance_strength > 0:
+        parser.error("--cfg-scale and --guidance-strength are separate methods; use one")
     if args.guidance_strength > 0 and (
         not args.target_family or not args.classifier_checkpoint
     ):
@@ -86,7 +97,7 @@ def parse_args() -> argparse.Namespace:
 
 @torch.inference_mode()
 def sample_sequences(
-    model: MLP | GRU,
+    model: MLP | GRU | ConditionalGRU,
     num_samples: int,
     max_length: int,
     temperature: float,
@@ -96,13 +107,26 @@ def sample_sequences(
     target_family: str | None = None,
     guidance_strength: float = 0.0,
     classifier: torch.nn.Module | None = None,
+    label: int | None = None,
+    cfg_scale: float = 0.0,
 ) -> list[str]:
     """Sample with optional prefix-plus-candidate family guidance.
 
     The classifier consumes full BOS-prefixed token sequences and returns raw
     family logits, with columns identified by its ``fam_to_idx`` attribute.
     Zero strength uses the original generator probabilities and needs no head.
+
+    For a ConditionalGRU, ``label`` is the family class id to condition on (None
+    samples with the null label) and ``cfg_scale`` is the classifier-free weight w.
+    At w = 0 the null branch is never run, so the result is plain conditional sampling.
     """
+    conditional = isinstance(model, ConditionalGRU)
+    if conditional:
+        validate_cfg(cfg_scale, label, model)
+        if guidance_strength > 0:
+            raise ValueError("classifier guidance is not combined with cfg")
+    elif cfg_scale != 0 or label is not None:
+        raise ValueError("label and cfg_scale need a conditional (cgru) model")
     validate_guidance(guidance_strength, target_family, classifier)
     if guidance_strength > 0:
         classifier.eval()
@@ -117,7 +141,15 @@ def sample_sequences(
     bos_id = TOKEN_TO_ID["<BOS>"]
     eos_id = TOKEN_TO_ID["<EOS>"]
     hidden = None
-    if isinstance(model, GRU):
+    if conditional:
+        labels = torch.full(
+            (num_samples,),
+            model.null_label if label is None else label,
+            dtype=torch.long, device=device,
+        )
+        null_labels = model.null_labels(num_samples, device)
+        null_hidden = None
+    if isinstance(model, (GRU, ConditionalGRU)):
         next_input = torch.full(
             (num_samples,), bos_id, dtype=torch.long, device=device
         )
@@ -134,7 +166,12 @@ def sample_sequences(
 
     model.eval()
     for _ in range(max_length):
-        if isinstance(model, GRU):
+        if conditional:
+            logits, hidden = model.step(next_input, labels, hidden)
+            if cfg_scale > 0:
+                uncond, null_hidden = model.step(next_input, null_labels, null_hidden)
+                logits = cfg_logits(logits, uncond, cfg_scale)
+        elif isinstance(model, GRU):
             logits, hidden = model.step(next_input, hidden)
         else:
             logits = model(context)[:, -1, :]
@@ -165,7 +202,7 @@ def sample_sequences(
                 if target_lengths is not None and len(sequences[index]) == target_lengths[index]:
                     active[index] = False
 
-        if isinstance(model, GRU):
+        if isinstance(model, (GRU, ConditionalGRU)):
             next_input = next_tokens.squeeze(1)
         else:
             context = torch.cat((context[:, 1:], next_tokens), dim=1)
@@ -201,7 +238,7 @@ def main() -> None:
 
     model_type = checkpoint.get("model_type", "mlp")
     model_config = checkpoint["model_config"]
-    if model_type not in ("mlp", "gru"):
+    if model_type not in ("mlp", "gru", "cgru"):
         raise ValueError(f"Unsupported model type in checkpoint: {model_type!r}")
     if not isinstance(model_config, dict):
         raise ValueError(f"Invalid model configuration in {args.checkpoint}")
@@ -212,11 +249,18 @@ def main() -> None:
 
     if model_type == "mlp":
         model = MLP(**model_config)
+    elif model_type == "cgru":
+        model = ConditionalGRU(**model_config)
     else:
         model = GRU(**model_config)
     model = model.to(device)
     model.load_state_dict(checkpoint["model_state_dict"])
 
+    label = None
+    if model_type == "cgru":
+        label = family_label(checkpoint, model, args.target_family)
+    elif args.cfg_scale > 0:
+        raise SystemExit("--cfg-scale needs a cgru checkpoint (see train.py --model cgru)")
     classifier = None
     if args.guidance_strength > 0:
         classifier = load_prefix_classifier(args.classifier_checkpoint, device)
@@ -239,6 +283,8 @@ def main() -> None:
         target_family=args.target_family,
         guidance_strength=args.guidance_strength,
         classifier=classifier,
+        label=label,
+        cfg_scale=args.cfg_scale,
     )
 
     out = args.out or ROOT / f"results/sequences/{model_type}_samples.csv"

@@ -374,8 +374,6 @@ def main() -> None:
         f"at epoch {best_epoch}; checkpoint: {checkpoint_path}"
     )
 
-    # Reload the best head, then report how accuracy depends on how much of the
-    # sequence the head was allowed to see.
     best = torch.load(checkpoint_path, map_location=device, weights_only=True)
     head.load_state_dict(best["head_state_dict"])
 
