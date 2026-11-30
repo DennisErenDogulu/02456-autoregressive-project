@@ -1,5 +1,5 @@
 #!/bin/sh
-#BSUB -q gpuv100
+#BSUB -q gpua40
 #BSUB -J fold_guided
 #BSUB -n 4
 #BSUB -gpu "num=1:mode=exclusive_process"
