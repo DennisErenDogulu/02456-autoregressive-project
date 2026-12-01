@@ -35,18 +35,6 @@ class MLP(nn.Module):
         )
 
     def forward(self, tokens: torch.Tensor) -> torch.Tensor:
-        """Return next-token logits aligned with each input position.
-
-        For position ``i``, the logits use only the three tokens immediately before
-        target ``i``. The first context is left-padded with ``pad_token_id``.
-        """
-        if tokens.ndim != 2:
-            raise ValueError("tokens must have shape (batch, sequence_length)")
-        if tokens.dtype != torch.long:
-            raise TypeError("tokens must contain integer token IDs (torch.long)")
-        if tokens.size(1) == 0:
-            raise ValueError("sequence_length must be greater than zero")
-
         padded = F.pad(tokens, (self.context_length - 1, 0), value=self.pad_token_id)
         contexts = padded.unfold(
             dimension=1, size=self.context_length, step=1

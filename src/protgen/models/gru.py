@@ -11,11 +11,9 @@ class GRU(nn.Module):
         hidden_dim: int = 128,
         num_layers: int = 1,
         dropout: float = 0.1,
-    ) -> None:
+    ):
         super().__init__()
-        self.embedding = nn.Embedding(
-            vocab_size, embedding_dim, padding_idx=pad_token_id
-        )
+        self.embedding = nn.Embedding(vocab_size, embedding_dim, padding_idx=pad_token_id)
         self.gru = nn.GRU(
             input_size=embedding_dim,
             hidden_size=hidden_dim,
@@ -27,30 +25,18 @@ class GRU(nn.Module):
         self.output_projection = nn.Linear(hidden_dim, vocab_size)
 
     def hidden_states(self, tokens: torch.Tensor) -> torch.Tensor:
-        if tokens.ndim != 2:
-            raise ValueError("tokens must have shape (batch, sequence_length)")
-        if tokens.dtype != torch.long:
-            raise TypeError("tokens must contain integer token IDs (torch.long)")
-        if tokens.size(1) == 0:
-            raise ValueError("sequence_length must be greater than zero")
-
-        outputs, _ = self.gru(self.embedding(tokens))
-        return outputs
+        out, _ = self.gru(self.embedding(tokens))
+        return out
 
     def forward(self, tokens: torch.Tensor) -> torch.Tensor:
-        return self.output_projection(self.dropout(self.hidden_states(tokens)))
+        h = self.hidden_states(tokens)
+        return self.output_projection(self.dropout(h))
 
     def step(
         self,
         tokens: torch.Tensor,
         hidden: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Process one token per batch item and return logits and updated state."""
-        if tokens.ndim != 1:
-            raise ValueError("tokens must have shape (batch,)")
-        if tokens.dtype != torch.long:
-            raise TypeError("tokens must contain integer token IDs (torch.long)")
-
-        outputs, hidden = self.gru(self.embedding(tokens.unsqueeze(1)), hidden)
-        logits = self.output_projection(self.dropout(outputs[:, 0, :]))
+        out, hidden = self.gru(self.embedding(tokens.unsqueeze(1)), hidden)
+        logits = self.output_projection(self.dropout(out.squeeze(1)))
         return logits, hidden
