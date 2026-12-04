@@ -142,31 +142,6 @@ above in a few cells.
 | `hpc/train.sh` | the queue, walltime and memory for the GRU training job. |
 
 Note that the `eval/` scripts expect your generated sequences to stored as a CSV files at `results/sequences/<name>.csv` like the `mock_data.csv`.
-
-## Week 3: classifier-guided sampling
-
-`generate.py` supports `--target-family {AcyP,HPr,HU}`, `--guidance-strength`
-(alias `--lambda`, default `0`), and `--classifier-checkpoint`. Positive strength
-scores each full prefix with each eligible next token appended, using the
-saved classifier backbone and head. Zero strength needs no classifier or target.
-
-### Classifier-free guidance (`cgru` checkpoint)
-
-For the label-conditional GRU trained with `train.py --model cgru` (label dropout), the
-sampler runs the model twice per step, once with the target family and once with the null
-label, and combines the logits as `logit_cond + w * (logit_cond - logit_uncond)` before
-temperature and the PAD/BOS/EOS masks. The family index and null label are read from the
-checkpoint. `w = 0` runs only the conditional branch, which is plain conditional sampling;
-with no `--target-family` the null label is used (unconditional sampling).
-
-```bash
-uv run python generate.py --checkpoint results/checkpoints/cgru_h256_l2.pt \
-  --target-family HU --cfg-scale 3 --out results/sequences/cgru_HU_w3.csv
-```
-
-`--cfg-scale` (alias `--w`) needs a `cgru` checkpoint and a target family, and cannot be
-combined with `--guidance-strength`. Tests: `uv run python -m unittest tests.test_cfg`.
-
 ## Evaluating what you generate
 
 See **[`eval/README.md`](eval/README.md)**.

@@ -4,7 +4,6 @@ Run from the repository root with `uv run python generate.py`.
 """
 
 import argparse
-import math
 from pathlib import Path
 
 import pandas as pd
@@ -29,15 +28,15 @@ def positive_int(value: str) -> int:
 
 def positive_float(value: str) -> float:
     parsed = float(value)
-    if not math.isfinite(parsed) or parsed <= 0:
-        raise argparse.ArgumentTypeError("must be a finite positive number")
+    if parsed <= 0:
+        raise argparse.ArgumentTypeError("must be positive")
     return parsed
 
 
 def nonnegative_float(value: str) -> float:
     parsed = float(value)
-    if not math.isfinite(parsed) or parsed < 0:
-        raise argparse.ArgumentTypeError("must be a finite nonnegative number")
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be >= 0")
     return parsed
 
 
@@ -110,16 +109,6 @@ def sample_sequences(
     label: int | None = None,
     cfg_scale: float = 0.0,
 ) -> list[str]:
-    """Sample with optional prefix-plus-candidate family guidance.
-
-    The classifier consumes full BOS-prefixed token sequences and returns raw
-    family logits, with columns identified by its ``fam_to_idx`` attribute.
-    Zero strength uses the original generator probabilities and needs no head.
-
-    For a ConditionalGRU, ``label`` is the family class id to condition on (None
-    samples with the null label) and ``cfg_scale`` is the classifier-free weight w.
-    At w = 0 the null branch is never run, so the result is plain conditional sampling.
-    """
     conditional = isinstance(model, ConditionalGRU)
     if conditional:
         validate_cfg(cfg_scale, label, model)
@@ -181,8 +170,6 @@ def sample_sequences(
         if target_lengths is not None:
             logits[:, eos_id] = -torch.inf
         if guidance_strength > 0:
-            # Apply the classifier term after generator temperature and masking;
-            # the original softmax below normalizes over the eligible tokens.
             logits = guide_logits(
                 logits, prefixes, classifier, target_family, guidance_strength,
                 torch.tensor(active, dtype=torch.bool, device=device),

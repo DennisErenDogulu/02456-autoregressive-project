@@ -16,7 +16,7 @@ class FamilyClassifier(nn.Module):
     ):
         super().__init__()
         if head_hidden_dim > 0:
-            self.net = nn.Sequential(
+            self.network = nn.Sequential(
                 nn.Dropout(dropout),
                 nn.Linear(hidden_dim, head_hidden_dim),
                 nn.ReLU(),
@@ -24,13 +24,13 @@ class FamilyClassifier(nn.Module):
                 nn.Linear(head_hidden_dim, num_classes),
             )
         else:
-            self.net = nn.Sequential(
+            self.network = nn.Sequential(
                 nn.Dropout(dropout),
                 nn.Linear(hidden_dim, num_classes),
             )
 
     def forward(self, states: torch.Tensor) -> torch.Tensor:
-        return self.net(states)
+        return self.network(states)
 
 
 def load_family_classifier(path: str | Path, device: str | torch.device = "cpu"):

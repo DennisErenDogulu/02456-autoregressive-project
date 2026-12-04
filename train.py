@@ -170,3 +170,36 @@ def main():
         if val_loss < best_val_loss:
             best_val_loss = val_loss
             best_epoch = epoch
+            no_improve = 0
+            checkpoint.parent.mkdir(parents=True, exist_ok=True)
+            state = {
+                "model_type": args.model,
+                "model_state_dict": model.state_dict(),
+                "model_config": model_config,
+                "epoch": epoch,
+                "val_loss": val_loss,
+                "training_config": {
+                    "batch_size": args.batch_size,
+                    "learning_rate": args.learning_rate,
+                    "weight_decay": args.weight_decay,
+                    "seed": args.seed,
+                    "dropout": args.dropout,
+                },
+            }
+            if conditional:
+                state["null_label"] = model.null_label
+                state["fam_to_idx"] = train_data.fam_to_idx
+                state["null_val_loss"] = null_val_loss
+                state["training_config"]["label_dropout"] = args.label_dropout
+            torch.save(state, checkpoint)
+        else:
+            no_improve += 1
+            if no_improve >= args.patience:
+                print(f"early stopping at epoch {epoch}")
+                break
+
+    print(f"best val_loss={best_val_loss:.4f} (epoch {best_epoch}) -> {checkpoint}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,20 +1,3 @@
-"""Does classifier guidance raise agreement with the guiding classifier, and at what cost?
-
-For every (target family, guidance strength) cell this compares a guided sample set with the
-unguided (lambda = 0) set made with the same generator checkpoint, temperature, length settings,
-sample count, seed and device. It reuses the existing evaluator: validity, uniqueness and nearest
-training identity are read from the `eval.csv` that `eval/eval.py` wrote for each sample CSV.
-Only the family assignment is new, and it is made by the same frozen classifier that guides the
-sampler, so it measures AGREEMENT WITH THE GUIDING CLASSIFIER, not independent family membership.
-
-Inputs are a manifest of the runs (eval/guidance_runs.csv - sample CSVs carry no metadata, so
-the settings are declared there) and the per-run eval.csv files. Outputs are one results CSV and
-one figure. Runs that are absent, or whose settings differ from the baseline, are flagged in the
-`status` column and never pooled. Nothing here reads data/test.csv.
-
-    uv run python eval/guidance_agreement.py
-"""
-
 import argparse
 import math
 from pathlib import Path
@@ -25,31 +8,17 @@ import torch
 
 from protgen.data import FAMILIES, total_tokens
 from protgen.metrics import read_sequences
+from protgen.metrics.guidance_sweep import wilson
 from protgen.models import load_family_classifier
 
 ROOT = Path(__file__).resolve().parent.parent
 TOKEN_ID = {token: index for index, token in enumerate(total_tokens)}
 PLANNED_LAMBDAS = (0.5, 1.0, 2.0, 4.0)
-
-# Settings that must agree between a guided run and its baseline for the difference to mean
-# anything. `num_samples` is compared on the declared value and on the rows actually present.
 MATCH_FIELDS = ("generator_checkpoint", "temperature", "length_mode", "max_length", "seed",
                 "num_samples", "device")
-Z = 1.959964
-
-
-def wilson(k, n):
-    """95% Wilson interval for a binomial proportion, as (low, high) fractions."""
-    if n == 0:
-        return float("nan"), float("nan")
-    p = k / n
-    centre = (p + Z * Z / (2 * n)) / (1 + Z * Z / n)
-    half = Z * math.sqrt(p * (1 - p) / n + Z * Z / (4 * n * n)) / (1 + Z * Z / n)
-    return centre - half, centre + half
 
 
 def newcombe(k1, n1, k0, n0):
-    """95% Newcombe (hybrid score) interval for p1 - p0 between two independent samples."""
     if n1 == 0 or n0 == 0:
         return float("nan"), float("nan")
     p1, p0 = k1 / n1, k0 / n0
@@ -60,7 +29,6 @@ def newcombe(k1, n1, k0, n0):
 
 
 def bootstrap_median_diff(guided, base, draws=2000, seed=0):
-    """95% percentile-bootstrap interval for median(guided) - median(base)."""
     guided, base = np.asarray(guided, float), np.asarray(base, float)
     guided, base = guided[~np.isnan(guided)], base[~np.isnan(base)]
     if not len(guided) or not len(base):
@@ -73,13 +41,6 @@ def bootstrap_median_diff(guided, base, draws=2000, seed=0):
 
 @torch.inference_mode()
 def classify(sequences, classifier_path):
-    """Family probabilities for complete sequences, one row per sequence.
-
-    Each sequence is scored as [BOS, residues...] at its last residue, the same position as the
-    "clean (full sequence)" row of results/classifier/prefix_accuracy.csv and the position the
-    sampler's guidance uses. The GRU is causal, so right padding cannot change that state.
-    Returns (probabilities as an (n, 3) array in FAMILIES order, the checkpoint's fam_to_idx).
-    """
     backbone, head, fam_to_idx = load_family_classifier(classifier_path, "cpu")
     out = np.zeros((len(sequences), len(FAMILIES)))
     for start in range(0, len(sequences), 128):
@@ -98,7 +59,6 @@ def classify(sequences, classifier_path):
 
 
 def load_run(row, classifier_path, root):
-    """One manifest row -> (per-sample table with the evaluator's columns + family assignment)."""
     samples = read_sequences(root / row["csv"])
     eval_path = root / "results/eval" / Path(row["csv"]).stem / "eval.csv"
     if not eval_path.is_file():
@@ -144,7 +104,6 @@ def generate_command(family, lam, base, classifier):
 
 
 def mismatches(run, base, n_rows_run, n_rows_base):
-    """Names of the settings on which a guided run differs from its baseline."""
     found = []
     for name in MATCH_FIELDS:
         a, b = run[name], base[name]
@@ -158,7 +117,6 @@ def mismatches(run, base, n_rows_run, n_rows_base):
 
 
 def summarise(table, family):
-    """Counts and evaluator metrics of one run; `family` is the target (or None for a baseline)."""
     n = len(table)
     valid = table[table["valid"]]
     row = {
@@ -179,7 +137,6 @@ def summarise(table, family):
 
 
 def build(manifest, families, lambdas, classifier_path, root):
-    """The results table and the list of planned runs that are missing."""
     runs = manifest.copy()
     runs["lambda"] = runs["lambda"].astype(float)
     runs["target_family"] = runs["target_family"].fillna("")
@@ -204,7 +161,6 @@ def build(manifest, families, lambdas, classifier_path, root):
     for family in families:
         for _, base in baselines.iterrows():
             summary = summarise(tables[base["run_id"]], family)
-            summary["_n"] = summary["n_total"]
             out.append({"target_family": family, "lambda": 0.0, "run_id": base["run_id"],
                         "csv": base["csv"], "seed": base["seed"], "run_class": base["run_class"],
                         "status": "baseline", **summary})
@@ -235,7 +191,7 @@ def build(manifest, families, lambdas, classifier_path, root):
                 base_table, run_table = tables[base["run_id"]], tables[run["run_id"]]
                 base_summary = summarise(base_table, family)
                 bad = mismatches(run, base, len(run_table), len(base_table))
-                entry["status"] = "matched" if not bad else "MISMATCH: " + "; ".join(bad)
+                entry["status"] = "matched" if not bad else "mismatch: " + "; ".join(bad)
                 entry["baseline_run_id"] = base["run_id"]
                 entry["baseline_target_count"] = base_summary["target_count"]
                 entry["baseline_n_total"] = base_summary["n_total"]
@@ -264,13 +220,10 @@ def build(manifest, families, lambdas, classifier_path, root):
     frame["target_frac_ci_low"] = [c[0] for c in ci]
     frame["target_frac_ci_high"] = [c[1] for c in ci]
     frame["baseline_target_frac"] = frame["baseline_target_count"] / frame["baseline_n_total"]
-    # The baseline rows are filled with their own fractions so each family reads as one block.
     is_base = frame["status"] == "baseline"
     frame.loc[is_base, "baseline_target_count"] = frame.loc[is_base, "target_count"]
     frame.loc[is_base, "baseline_n_total"] = frame.loc[is_base, "n_total"]
     frame.loc[is_base, "baseline_target_frac"] = frame.loc[is_base, "target_frac"]
-    frame = frame.drop(columns="_n")
-    frame["scorer"] = "guiding classifier (agreement, not independent family membership)"
     lead = ["target_family", "lambda", "seed", "status", "run_class", "target_count", "n_total",
             "target_frac", "target_frac_ci_low", "target_frac_ci_high", "baseline_target_count",
             "baseline_n_total", "baseline_target_frac", "delta_target_pp",
@@ -296,7 +249,6 @@ def plot(frame, path, lambdas):
     families = [f for f in FAMILIES if f in set(frame["target_family"])]
     fig, axes = plt.subplots(1, len(families), figsize=(4.3 * len(families), 4.2), sharey=True,
                              squeeze=False)
-    any_smoke = (frame["run_class"] == "smoke").any()
     for ax, family in zip(axes[0], families):
         sub = frame[frame["target_family"] == family]
         for _, row in sub[sub["status"] == "baseline"].iterrows():
@@ -306,19 +258,14 @@ def plot(frame, path, lambdas):
                        color="0.5", alpha=0.12)
         ax.plot([0] * (sub["status"] == "baseline").sum(),
                 100 * sub[sub["status"] == "baseline"]["target_frac"], "o", color="0.3")
-        have = sub[~sub["status"].isin(["baseline", "missing"])]
-        for smoke, marker, color, name in ((False, "o", "tab:blue", "guided"),
-                                           (True, "X", "tab:red", "guided - SMOKE TEST (n too small)")):
-            part = have[(have["run_class"] == "smoke") == smoke]
-            if part.empty:
-                continue
-            ok = part["status"] == "matched"
-            err = [100 * (part["target_frac"] - part["target_frac_ci_low"]),
-                   100 * (part["target_frac_ci_high"] - part["target_frac"])]
-            ax.errorbar(part["lambda"], 100 * part["target_frac"], yerr=err, fmt=marker,
-                        color=color, capsize=3, label=name)
-            for x, y, flag in zip(part["lambda"], 100 * part["target_frac"], ok):
-                if not flag:
+        guided = sub[~sub["status"].isin(["baseline", "missing"])]
+        if not guided.empty:
+            err = [100 * (guided["target_frac"] - guided["target_frac_ci_low"]),
+                   100 * (guided["target_frac_ci_high"] - guided["target_frac"])]
+            ax.errorbar(guided["lambda"], 100 * guided["target_frac"], yerr=err, fmt="o",
+                        color="tab:blue", capsize=3, label="guided")
+            for x, y, status in zip(guided["lambda"], 100 * guided["target_frac"], guided["status"]):
+                if status != "matched":
                     ax.annotate("settings differ", (x, y), textcoords="offset points",
                                 xytext=(6, -12), fontsize=7, color="tab:red")
         for lam in lambdas:
@@ -333,25 +280,18 @@ def plot(frame, path, lambdas):
         ax.grid(alpha=0.3)
         ax.legend(fontsize=7, loc="upper left")
     axes[0][0].set_ylabel("samples the guiding classifier assigns to target (%)")
-    note = ("one point per seed, bars: 95% Wilson CI   |   grey x = run not available   |   "
-            "agreement with the guiding classifier, not independent evidence of family")
-    fig.text(0.5, 0.005, note, ha="center", fontsize=7)
-    if any_smoke:
-        fig.suptitle("SMOKE-TEST DATA ONLY - NOT A PROJECT FINDING", color="tab:red",
-                     fontweight="bold")
-    fig.tight_layout(rect=(0, 0.03, 1, 0.95))
+    fig.text(0.5, 0.005, "one point per seed, bars: 95% Wilson CI, grey x: missing run",
+             ha="center", fontsize=7)
+    fig.tight_layout(rect=(0, 0.03, 1, 1))
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--runs", default=str(ROOT / "eval/guidance_runs.csv"),
-                        help="manifest of the sample CSVs and the settings they were made with")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--runs", default=str(ROOT / "eval/guidance_runs.csv"))
     parser.add_argument("--classifier", default=str(ROOT / "results/checkpoints/family_classifier.pt"))
-    parser.add_argument("--lambdas", type=float, nargs="+", default=list(PLANNED_LAMBDAS),
-                        help="the planned non-zero guidance strengths")
+    parser.add_argument("--lambdas", type=float, nargs="+", default=list(PLANNED_LAMBDAS))
     parser.add_argument("--families", nargs="+", default=list(FAMILIES), choices=FAMILIES)
     parser.add_argument("--out-csv", default=str(ROOT / "results/guidance_eval/guidance_agreement.csv"))
     parser.add_argument("--out-fig", default=str(ROOT / "results/guidance_eval/guidance_agreement.png"))
